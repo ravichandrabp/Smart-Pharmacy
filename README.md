@@ -6,7 +6,7 @@
 
 This contains everything you need to run your app locally.
 
-View your app in AI Studio: https://ai.studio/apps/2415c35c-9ee3-4eb6-9ece-a1e75b9adf62
+
 
 ## Run Locally
 
@@ -16,10 +16,9 @@ View your app in AI Studio: https://ai.studio/apps/2415c35c-9ee3-4eb6-9ece-a1e75
 1. Install dependencies:
    `npm install`
    
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Run the app:
    `npx vite`
-4. run backend
+3. run backend
    `python app.py`
-5. To connect the database 
+4. To connect the database 
    add port,password,user
