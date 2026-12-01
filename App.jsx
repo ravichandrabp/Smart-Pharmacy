@@ -260,6 +260,8 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
     transactions: [],
   });
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportSalesSearch, setReportSalesSearch] = useState('');
+  const [expandedReportSaleIds, setExpandedReportSaleIds] = useState({});
 
   // Modals (Add/Edit Medicine, Add Batch)
   const [medicineModalOpen, setMedicineModalOpen] = useState(false);
@@ -933,7 +935,9 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
     const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
     const pageWidth = doc.internal.pageSize.getWidth();
     const periodTitle =
-      reportPeriod === 'custom'
+      reportPeriod === 'all'
+        ? 'All Time Sales History'
+        : reportPeriod === 'custom'
         ? `Custom Date Range (${reportStartDate} to ${reportEndDate})`
         : reportPeriod === 'yearly'
         ? 'Yearly Sales Breakdown'
@@ -1023,24 +1027,43 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
     if ((reportData.transactions || []).length > 0) {
       doc.setFontSize(12);
       doc.setFont('helvetica', 'bold');
-      doc.text('Transactions Ledger', 40, afterTopY);
+      doc.text('Individual Sales Ledger (Medicine Breakup)', 40, afterTopY);
 
       autoTable(doc, {
         startY: afterTopY + 8,
-        head: [['Sale ID', 'Date & Time', 'Total Amount']],
-        body: reportData.transactions.map((tx) => [
-          `#S${String(tx.sale_id).padStart(5, '0')}`,
-          new Date(tx.date).toLocaleString(),
-          `${pdfCurrency}${Number(tx.total_amount || 0).toLocaleString()}`,
-        ]),
+        head: [['Sale ID', 'Date & Time', 'Medicines', 'Medicine Breakup', 'Total Amount']],
+        body: reportData.transactions.map((tx) => {
+          const txItems = Array.isArray(tx.items) ? tx.items : [];
+          const medCount = Number(tx.medicine_count ?? txItems.length);
+          const breakupText =
+            txItems.length > 0
+              ? txItems
+                  .map(
+                    (it) =>
+                      `${it.medicine_name} x${it.quantity} (${pdfCurrency}${Number(
+                        it.subtotal || 0
+                      ).toLocaleString()})`
+                  )
+                  .join(', ')
+              : 'Historical summary sale';
+          return [
+            `#S${String(tx.sale_id).padStart(5, '0')}`,
+            new Date(tx.date).toLocaleString(),
+            medCount > 0 ? `${medCount}` : '-',
+            breakupText,
+            `${pdfCurrency}${Number(tx.total_amount || 0).toLocaleString()}`,
+          ];
+        }),
         theme: 'grid',
         headStyles: { fillColor: [30, 41, 59], textColor: 255 },
-        styles: { fontSize: 9, cellPadding: 5 },
+        styles: { fontSize: 8.5, cellPadding: 5 },
       });
     }
 
     const fileSuffix =
-      reportPeriod === 'custom'
+      reportPeriod === 'all'
+        ? 'all-sales'
+        : reportPeriod === 'custom'
         ? `${reportStartDate}_to_${reportEndDate}`
         : `${reportPeriod}_${reportYear}`;
     doc.save(`smart-pharmacy-report-${fileSuffix}.pdf`);
@@ -1831,6 +1854,15 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
     const reportSummary = reportData.summary || {};
     const reportSeries = reportData.series || [];
     const reportTopSelling = reportData.top_selling || [];
+    const reportTransactions = reportData.transactions || [];
+    const filteredReportTransactions = reportTransactions.filter((tx) => {
+      const q = reportSalesSearch.trim().toLowerCase();
+      if (!q) return true;
+      const saleCode = `#s${String(tx.sale_id).padStart(5, '0')}`;
+      if (saleCode.includes(q) || String(tx.sale_id).includes(q)) return true;
+      const txItems = Array.isArray(tx.items) ? tx.items : [];
+      return txItems.some((it) => (it.medicine_name || '').toLowerCase().includes(q));
+    });
     const maxReportUnits = Math.max(1, ...reportTopSelling.map((t) => Number(t.units_sold || 0)));
     const effectiveLowStock =
       medicines.length > 0 ? lowStockItems.length : Number(stats.low_stock || 0);
@@ -2494,6 +2526,23 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
                             </div>
                           ))}
                         </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReportPeriod('all');
+                            setActiveTab('reports');
+                            fetchReports('all', reportYear, reportStartDate, reportEndDate);
+                            setTimeout(() => {
+                              const el = document.getElementById('individual-sales-ledger');
+                              if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }, 250);
+                          }}
+                          className="mt-5 w-full py-2.5 px-4 bg-slate-50 border border-slate-200 hover:border-teal-600 hover:bg-teal-50/60 hover:text-teal-700 text-slate-700 text-sm font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <span>View All Sales</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </button>
                       </div>
 
                       {/* Alerts Card */}
@@ -3471,6 +3520,7 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
                       <div className="flex flex-wrap items-center gap-2.5">
                         <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
                           {[
+                            { id: 'all', label: 'All Sales' },
                             { id: 'monthly', label: 'Monthly' },
                             { id: 'quarterly', label: 'Quarterly' },
                             { id: 'yearly', label: 'Yearly' },
@@ -3497,9 +3547,22 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
                             onChange={(e) => setReportYear(e.target.value)}
                             className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white"
                           >
-                            <option value="2026">2026</option>
-                            <option value="2025">2025</option>
-                            <option value="2024">2024</option>
+                            {Array.from(
+                              new Set([
+                                String(new Date().getFullYear()),
+                                String(new Date().getFullYear() - 1),
+                                String(new Date().getFullYear() - 2),
+                                '2026',
+                                '2025',
+                                '2024',
+                              ])
+                            )
+                              .sort((a, b) => Number(b) - Number(a))
+                              .map((yr) => (
+                                <option key={yr} value={yr}>
+                                  {yr}
+                                </option>
+                              ))}
                           </select>
                         )}
 
@@ -3578,7 +3641,9 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
                       <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200/80 shadow-xs p-5">
                         <div className="flex items-center justify-between mb-4">
                           <h2 className="text-base font-bold text-slate-900">
-                            {reportPeriod === 'custom'
+                            {reportPeriod === 'all'
+                              ? 'All Sales Trend'
+                              : reportPeriod === 'custom'
                               ? `Sales Trend (${reportStartDate} to ${reportEndDate})`
                               : reportPeriod === 'yearly'
                               ? 'Yearly Sales Trend'
@@ -3709,6 +3774,196 @@ export default function App({ apiBaseUrl = 'http://127.0.0.1:5000' }) {
                             })
                           )}
                         </div>
+                      </div>
+                    </div>
+
+                    {/* Individual Sales History & Medicine Breakup */}
+                    <div
+                      id="individual-sales-ledger"
+                      className="bg-white rounded-xl border border-slate-200/80 shadow-xs overflow-hidden"
+                    >
+                      <div className="p-5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                            <Receipt className="w-4 h-4 text-teal-600" />
+                            <span>Individual Sales & Medicine Breakup</span>
+                          </h2>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            Showing {filteredReportTransactions.length} sale(s) · click the arrow on
+                            any bill to view medicines included
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="relative">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="text"
+                              value={reportSalesSearch}
+                              onChange={(e) => setReportSalesSearch(e.target.value)}
+                              placeholder="Search Sale ID or medicine..."
+                              className="pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-teal-600 focus:bg-white w-56"
+                            />
+                          </div>
+
+                          {filteredReportTransactions.some(
+                            (tx) => Array.isArray(tx.items) && tx.items.length > 0
+                          ) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const expandableIds = filteredReportTransactions
+                                  .filter((tx) => Array.isArray(tx.items) && tx.items.length > 0)
+                                  .map((tx) => tx.sale_id);
+                                const allOpen = expandableIds.every(
+                                  (id) => expandedReportSaleIds[id]
+                                );
+                                if (allOpen) {
+                                  setExpandedReportSaleIds({});
+                                } else {
+                                  const nextState = {};
+                                  expandableIds.forEach((id) => {
+                                    nextState[id] = true;
+                                  });
+                                  setExpandedReportSaleIds(nextState);
+                                }
+                              }}
+                              className="px-3 py-1.5 text-xs font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors cursor-pointer"
+                            >
+                              {filteredReportTransactions
+                                .filter((tx) => Array.isArray(tx.items) && tx.items.length > 0)
+                                .every((tx) => expandedReportSaleIds[tx.sale_id])
+                                ? 'Collapse All'
+                                : 'Expand All'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-slate-100">
+                        {filteredReportTransactions.length === 0 ? (
+                          <div className="py-10 text-center text-sm text-slate-400">
+                            No individual sales found for the selected period or search.
+                          </div>
+                        ) : (
+                          filteredReportTransactions.map((tx) => {
+                            const txItems = Array.isArray(tx.items) ? tx.items : [];
+                            const medCount = Number(tx.medicine_count ?? txItems.length);
+                            const unitsCount = Number(
+                              tx.total_units ??
+                                txItems.reduce((sum, it) => sum + Number(it.quantity || 0), 0)
+                            );
+                            const isExpanded = Boolean(expandedReportSaleIds[tx.sale_id]);
+                            const hasBreakup = txItems.length > 0;
+
+                            return (
+                              <div key={tx.sale_id} className="px-5 py-3.5 hover:bg-slate-50/60 transition-colors">
+                                <div className="flex items-center justify-between gap-4">
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="w-9 h-9 rounded-lg bg-slate-100 flex items-center justify-center shrink-0">
+                                      <ShoppingCart className="w-4 h-4 text-slate-700" />
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="text-sm font-bold text-slate-900 tabular-nums">
+                                          Sale #S{String(tx.sale_id).padStart(5, '0')}
+                                        </span>
+                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-200/80 tabular-nums">
+                                          {medCount > 0
+                                            ? `${medCount} ${
+                                                medCount === 1 ? 'medicine' : 'medicines'
+                                              }${unitsCount > 0 ? ` · ${unitsCount} units` : ''}`
+                                            : 'Summary bill'}
+                                        </span>
+                                      </div>
+                                      <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                                        {new Date(tx.date).toLocaleString()} ·{' '}
+                                        {formatRelativeTime(tx.date)}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-3 shrink-0">
+                                    <span className="text-base font-bold text-slate-900 tabular-nums">
+                                      {currency}
+                                      {Number(tx.total_amount || 0).toLocaleString()}
+                                    </span>
+                                    {hasBreakup ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedReportSaleIds((prev) => ({
+                                            ...prev,
+                                            [tx.sale_id]: !prev[tx.sale_id],
+                                          }))
+                                        }
+                                        className="p-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-teal-700 hover:border-teal-300 hover:bg-teal-50 transition-colors cursor-pointer"
+                                        aria-label={
+                                          isExpanded
+                                            ? 'Hide medicine breakup'
+                                            : 'Show medicine breakup'
+                                        }
+                                        title="View medicines in this sale"
+                                      >
+                                        <ChevronDown
+                                          className={`w-4 h-4 transition-transform duration-200 ${
+                                            isExpanded ? 'rotate-180 text-teal-600' : ''
+                                          }`}
+                                        />
+                                      </button>
+                                    ) : (
+                                      <span className="w-7 text-center text-xs text-slate-300">—</span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <AnimatePresence initial={false}>
+                                  {isExpanded && hasBreakup && (
+                                    <motion.div
+                                      initial={{ opacity: 0, height: 0 }}
+                                      animate={{ opacity: 1, height: 'auto' }}
+                                      exit={{ opacity: 0, height: 0 }}
+                                      transition={{ duration: 0.2, ease: EASE_OUT }}
+                                      className="overflow-hidden"
+                                    >
+                                      <div className="mt-3 ml-12 rounded-xl bg-slate-50 border border-slate-200/80 overflow-hidden">
+                                        <div className="px-3.5 py-2 bg-slate-100/80 border-b border-slate-200/70 grid grid-cols-12 text-[11px] font-semibold text-slate-500">
+                                          <span className="col-span-5">Medicine</span>
+                                          <span className="col-span-2 text-right">Qty</span>
+                                          <span className="col-span-2 text-right">Unit Price</span>
+                                          <span className="col-span-3 text-right">Subtotal</span>
+                                        </div>
+                                        <div className="divide-y divide-slate-200/60">
+                                          {txItems.map((item) => (
+                                            <div
+                                              key={`rep-${tx.sale_id}-${item.medicine_id}`}
+                                              className="px-3.5 py-2 grid grid-cols-12 items-center text-xs"
+                                            >
+                                              <span className="col-span-5 font-medium text-slate-800 truncate">
+                                                {item.medicine_name}
+                                              </span>
+                                              <span className="col-span-2 text-right text-slate-600 tabular-nums">
+                                                × {item.quantity}
+                                              </span>
+                                              <span className="col-span-2 text-right text-slate-500 tabular-nums">
+                                                {currency}
+                                                {Number(item.unit_price || 0).toLocaleString()}
+                                              </span>
+                                              <span className="col-span-3 text-right font-semibold text-slate-900 tabular-nums">
+                                                {currency}
+                                                {Number(item.subtotal || 0).toLocaleString()}
+                                              </span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
                     </div>
                   </div>

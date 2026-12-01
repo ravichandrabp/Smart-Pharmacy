@@ -17,6 +17,7 @@ app = Flask(__name__)
 CORS(app)
 
 
+
 def get_db_connection():
     """Create and return a MySQL database connection."""
     return mysql.connector.connect(
@@ -771,6 +772,18 @@ def get_sales_reports():
                 GROUP BY YEAR(s.date)
                 ORDER BY sort_key ASC
             """.format(where_sql=where_sql)
+        elif period == "all":
+            group_sql = """
+                SELECT
+                    DATE_FORMAT(s.date, '%b %Y') AS label,
+                    DATE_FORMAT(s.date, '%Y-%m') AS sort_key,
+                    COALESCE(SUM(s.total_amount), 0) AS sales,
+                    COUNT(*) AS orders
+                FROM Sale s
+                {where_sql}
+                GROUP BY DATE_FORMAT(s.date, '%Y-%m'), DATE_FORMAT(s.date, '%b %Y')
+                ORDER BY sort_key ASC
+            """.format(where_sql=where_sql)
         elif period == "custom":
             group_sql = """
                 SELECT
@@ -852,12 +865,42 @@ def get_sales_reports():
                 s.total_amount
             FROM Sale s
             {where_sql}
-            ORDER BY s.date DESC
-            LIMIT 25
+            ORDER BY s.date DESC, s.sale_id DESC
+            LIMIT 500
             """,
             tuple(params),
         )
         transactions = [serialize_row(r) for r in cursor.fetchall()]
+
+        if transactions:
+            tx_sale_ids = [int(t["sale_id"]) for t in transactions]
+            placeholders = ", ".join(["%s"] * len(tx_sale_ids))
+            cursor.execute(
+                f"""
+                SELECT
+                    si.sale_id,
+                    si.medicine_id,
+                    m.name AS medicine_name,
+                    SUM(si.quantity) AS quantity,
+                    si.unit_price,
+                    SUM(si.subtotal) AS subtotal
+                FROM Sale_Items si
+                JOIN Medicine m ON si.medicine_id = m.medicine_id
+                WHERE si.sale_id IN ({placeholders})
+                GROUP BY si.sale_id, si.medicine_id, m.name, si.unit_price
+                ORDER BY si.sale_id DESC, m.name ASC
+                """,
+                tuple(tx_sale_ids),
+            )
+            tx_items_by_sale = {}
+            for row in cursor.fetchall():
+                s_row = serialize_row(row)
+                tx_items_by_sale.setdefault(int(s_row["sale_id"]), []).append(s_row)
+            for tx in transactions:
+                tx_items = tx_items_by_sale.get(int(tx["sale_id"]), [])
+                tx["items"] = tx_items
+                tx["medicine_count"] = len(tx_items)
+                tx["total_units"] = sum(int(it.get("quantity") or 0) for it in tx_items)
 
         return jsonify({
             "period": period,

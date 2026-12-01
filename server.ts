@@ -557,6 +557,12 @@ async function startServer() {
         key = y;
         label = y;
         sortKey = y;
+      } else if (period === 'all') {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        key = `${y}-${m}`;
+        label = `${d.toLocaleDateString('en-US', { month: 'short' })} ${y}`;
+        sortKey = `${y}-${m}`;
       } else if (period === 'custom') {
         const dayIso = s.date.slice(0, 10);
         key = dayIso;
@@ -609,8 +615,41 @@ async function startServer() {
       .slice(0, 8);
 
     const transactions = [...filteredSales]
-      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-      .slice(0, 25);
+      .sort(
+        (a, b) =>
+          new Date(b.date).getTime() - new Date(a.date).getTime() || b.sale_id - a.sale_id
+      )
+      .slice(0, 500)
+      .map((sale) => {
+        const grouped = new Map<
+          number,
+          { medicine_id: number; medicine_name: string; quantity: number; unit_price: number; subtotal: number }
+        >();
+        saleItems
+          .filter((si) => si.sale_id === sale.sale_id)
+          .forEach((si) => {
+            const med = medicines.find((m) => m.medicine_id === si.medicine_id);
+            const existing = grouped.get(si.medicine_id) || {
+              medicine_id: si.medicine_id,
+              medicine_name: med?.name || 'Unknown',
+              quantity: 0,
+              unit_price: si.unit_price,
+              subtotal: 0,
+            };
+            existing.quantity += si.quantity;
+            existing.subtotal = Number((existing.subtotal + si.subtotal).toFixed(2));
+            grouped.set(si.medicine_id, existing);
+          });
+        const itemsList = Array.from(grouped.values()).sort((a, b) =>
+          a.medicine_name.localeCompare(b.medicine_name)
+        );
+        return {
+          ...sale,
+          items: itemsList,
+          medicine_count: itemsList.length,
+          total_units: itemsList.reduce((sum, it) => sum + it.quantity, 0),
+        };
+      });
 
     res.json({
       period,
